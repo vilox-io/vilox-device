@@ -19,6 +19,7 @@ const runnerOnlyTesting = "-only-testing:ViloxAutomation/ViloxAutomationTests/te
 type Provider struct {
 	*providers.PlatformProvider
 	WebInspector              string
+	PreviewHelper             string
 	ExecutorArtifactSimulator string
 	ExecutorArtifactPhysical  string
 	RunnerBrandScript         string

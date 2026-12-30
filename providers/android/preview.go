@@ -1,11 +1,13 @@
 package android
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"github.com/vilox-io/vilox-device/contracts"
 	"github.com/vilox-io/vilox-device/providers"
+	"io"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -36,6 +38,14 @@ func (c *previewConn) Close() error {
 	defer c.mu.Unlock()
 	return c.closeErr
 }
+
+type previewStream struct {
+	reader io.Reader
+	closer io.Closer
+}
+
+func (s *previewStream) Read(p []byte) (int, error) { return s.reader.Read(p) }
+func (s *previewStream) Close() error               { return s.closer.Close() }
 
 func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact string) (result *providers.VideoReader, resultErr error) {
 	info, err := os.Stat(artifact)
@@ -87,16 +97,44 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"-t", id, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1", "scid=" + scid, "tunnel_forward=true", "video=true", "video_codec=h264", "audio=false", "control=false", "power_on=false", "show_touches=false", "stay_awake=false", "clipboard_autosync=false", "cleanup=false", "max_size=1280", "max_fps=30", "send_device_meta=true", "send_stream_meta=true", "send_frame_meta=true", "send_dummy_byte=true"}
+	maxFPS := "30"
+	bitRate := "4000000"
+	if isWirelessDevice(d) {
+		maxFPS = "15"
+		bitRate = "2000000"
+	}
+	args := []string{
+		"-t", id, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1",
+		"scid=" + scid, "tunnel_forward=true", "video=true", "video_codec=h264", "audio=false", "control=false",
+		"power_on=false", "show_touches=false", "stay_awake=false", "clipboard_autosync=false", "cleanup=false",
+		"max_size=1280", "max_fps=" + maxFPS, "video_bit_rate=" + bitRate, "video_codec_options=i-frame-interval=1",
+		"send_device_meta=true", "send_stream_meta=true", "send_frame_meta=true", "send_dummy_byte=true",
+	}
 	if err = p.Registry.Processes.Start(processKey, p.Tool, args); err != nil {
 		return nil, err
 	}
+	// adb forward accepts host TCP connections before scrcpy-server binds its
+	// abstract socket on the device and then closes the stream with EOF within
+	// milliseconds. Keep the full handshake deadline on ReadFull so a slow
+	// encoder startup is not torn down mid-handshake, while honoring ctx cancel.
 	var conn net.Conn
+	var dummy [1]byte
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		conn, err = (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(port))
-		if err == nil {
-			break
+		candidate, dialErr := (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if dialErr == nil {
+			if tcp, ok := candidate.(*net.TCPConn); ok {
+				_ = tcp.SetNoDelay(true)
+			}
+			stopProbe := context.AfterFunc(ctx, func() { _ = candidate.Close() })
+			_ = candidate.SetReadDeadline(deadline)
+			_, readErr := io.ReadFull(candidate, dummy[:])
+			stopProbe()
+			if readErr == nil && dummy[0] == 0 {
+				conn = candidate
+				break
+			}
+			_ = candidate.Close()
 		}
 		select {
 		case <-ctx.Done():
@@ -123,7 +161,10 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 		}
 	}()
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	reader, err := providers.NewVideoReader(owned)
+	reader, err := providers.NewVideoReader(&previewStream{
+		reader: io.MultiReader(bytes.NewReader(dummy[:]), owned),
+		closer: owned,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -140,11 +181,35 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 	return reader, nil
 }
 
+func isWirelessDevice(d contracts.Device) bool {
+	if d.DebugTarget != "" {
+		for _, carrier := range d.Presence.Carriers {
+			if carrier.DebugTarget == d.DebugTarget {
+				return carrier.Kind == "wifi"
+			}
+		}
+	}
+	if len(d.Presence.Carriers) > 0 {
+		hasUSB := false
+		hasWiFi := false
+		for _, carrier := range d.Presence.Carriers {
+			switch carrier.Kind {
+			case "usb":
+				hasUSB = true
+			case "wifi":
+				hasWiFi = true
+			}
+		}
+		return hasWiFi && !hasUSB
+	}
+	return strings.Contains(d.DebugTarget, ":")
+}
+
 var screenSize = regexp.MustCompile(`^(Physical|Override) size: ([1-9][0-9]{0,4})x([1-9][0-9]{0,4})$`)
 
 // wm size reports the natural orientation. Use the current override, and
-// orient it like this session. Allow only rounding of the encoded short edge
-// to the nearest multiple of eight; a different aspect is not touchable.
+// orient it like this session. Allow only even rounding of the encoded short
+// edge (encoders align to multiples of 2/4/8/16); a different aspect is not touchable.
 func previewInputSize(raw string, width, height int) (int, int) {
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n")), "\n")
 	if len(lines) > 2 {
@@ -169,7 +234,7 @@ func previewInputSize(raw string, width, height int) (int, int) {
 		return 0, 0
 	}
 	delta := width*y - height*x
-	if delta != 0 && (min(width, height)%8 != 0 || max(delta, -delta) > 4*max(x, y)) {
+	if delta != 0 && (min(width, height)%2 != 0 || max(delta, -delta) > 4*max(x, y)) {
 		return 0, 0
 	}
 	return x, y

@@ -34,8 +34,14 @@ func (p *Provider) physicalCoreDevice(ctx context.Context, udid string) (string,
 		Result struct {
 			Identifier string `json:"identifier"`
 			Properties struct {
-				Hardware   struct{ UDID, Platform, Reality string } `json:"hardware"`
-				Connection struct{ State, PairingState string }     `json:"connection"`
+				Hardware struct {
+					UDID       string `json:"udid"`
+					Platform   string `json:"platform"`
+					OSPlatform string `json:"osPlatform"`
+					Reality    string `json:"reality"`
+					Fidelity   string `json:"fidelity"`
+				} `json:"hardware"`
+				Connection struct{ State, PairingState string } `json:"connection"`
 			} `json:"properties"`
 		} `json:"result"`
 	}
@@ -43,7 +49,15 @@ func (p *Provider) physicalCoreDevice(ctx context.Context, udid string) (string,
 		return "", errors.New("invalid iOS CoreDevice identity")
 	}
 	properties := response.Result.Properties
-	if properties.Hardware.UDID != udid || properties.Hardware.Platform != "iOS" || properties.Hardware.Reality != "physical" {
+	platform := properties.Hardware.OSPlatform
+	if platform == "" {
+		platform = properties.Hardware.Platform
+	}
+	reality := properties.Hardware.Fidelity
+	if reality == "" {
+		reality = properties.Hardware.Reality
+	}
+	if properties.Hardware.UDID != udid || platform != "iOS" || reality != "physical" {
 		return "", errors.New("invalid iOS CoreDevice identity")
 	}
 	if properties.Connection.State != "connected" || properties.Connection.PairingState != "paired" {

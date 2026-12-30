@@ -18,8 +18,10 @@ type coreDevice struct {
 		Hardware struct {
 			UDID              string `json:"udid"`
 			Reality           string `json:"reality"`
+			Fidelity          string `json:"fidelity"`
 			MarketingName     string `json:"marketingName"`
 			Platform          string `json:"platform"`
+			OSPlatform        string `json:"osPlatform"`
 			SupportedCPUTypes []struct {
 				Type    uint64 `json:"type"`
 				Subtype uint64 `json:"subtype"`
@@ -40,6 +42,20 @@ type coreDevice struct {
 			Name string `json:"name"`
 		} `json:"state"`
 	} `json:"properties"`
+}
+
+func (d coreDevice) platformName() string {
+	if d.Properties.Hardware.OSPlatform != "" {
+		return d.Properties.Hardware.OSPlatform
+	}
+	return d.Properties.Hardware.Platform
+}
+
+func (d coreDevice) realityName() string {
+	if d.Properties.Hardware.Fidelity != "" {
+		return d.Properties.Hardware.Fidelity
+	}
+	return d.Properties.Hardware.Reality
 }
 
 const IOSSimulatorPrefix = "ios:simulator:"
@@ -88,7 +104,7 @@ func DiscoverIOS(ctx context.Context, tool string) (Discovery, error) {
 	} else {
 		for _, device := range sim.devices {
 			for _, metadata := range core.devices {
-				if metadata.Properties.Hardware.Platform == "iOS" && metadata.Properties.Hardware.Reality == "simulated" && metadata.Properties.Hardware.UDID == device.DebugTarget {
+				if metadata.platformName() == "iOS" && metadata.realityName() == "simulated" && metadata.Properties.Hardware.UDID == device.DebugTarget {
 					device.Architectures = coreArchitectures(metadata)
 				}
 			}
@@ -226,7 +242,7 @@ func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
 	kept := []coreDevice{}
 	for _, device := range response.Result.Devices {
 		value := device.Properties
-		if value.Hardware.Platform != "iOS" || value.Hardware.Reality != "physical" && value.Hardware.Reality != "simulated" || value.Hardware.UDID == "" || value.Connection.State == "" || strings.ContainsAny(value.Hardware.UDID, " ,\t\r\n") {
+		if device.platformName() != "iOS" || device.realityName() != "physical" && device.realityName() != "simulated" || value.Hardware.UDID == "" || value.Connection.State == "" || strings.ContainsAny(value.Hardware.UDID, " ,\t\r\n") {
 			continue
 		}
 		kept = append(kept, device)
@@ -249,7 +265,7 @@ func physicalIOSDevices(devices []coreDevice, usb map[string]bool) []contracts.D
 	result := []contracts.Device{}
 	for _, device := range devices {
 		value := device.Properties
-		if value.Hardware.Platform != "iOS" || value.Hardware.Reality != "physical" || value.Connection.State != "connected" && !usb[value.Hardware.UDID] {
+		if device.platformName() != "iOS" || device.realityName() != "physical" || value.Connection.State != "connected" && !usb[value.Hardware.UDID] {
 			continue
 		}
 		id := value.Hardware.UDID
@@ -305,7 +321,7 @@ func IOSControlRoute(ctx context.Context, tool, udid string) (string, contracts.
 		return "", contracts.DeviceCarrier{}, errors.New("invalid iOS device route")
 	}
 	d := response.Result.Properties
-	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" {
+	if response.Result.platformName() != "iOS" || response.Result.realityName() != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" {
 		return "", contracts.DeviceCarrier{}, errors.New("invalid iOS device route")
 	}
 	// The endpoint carries only the executor's fixed device port. Its host is
@@ -331,7 +347,7 @@ func IOSTunnelAddress(ctx context.Context, tool, udid string) (string, error) {
 			continue
 		}
 		ip := net.ParseIP(d.Connection.TunnelIPAddressString)
-		if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+		if device.platformName() != "iOS" || device.realityName() != "physical" || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
 			return "", errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")
 		}
 		return ip.String(), nil

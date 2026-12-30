@@ -35,6 +35,17 @@ func NewRuntime(root, payloadDir, scrcpy, iosWebInspector string) *Runtime {
 	registry.Root = filepath.Join(root, "preparation")
 	iosProvider := ios.New(providers.InstalledTool("xcrun"), registry)
 	iosProvider.WebInspector = iosWebInspector
+	if iosWebInspector != "" {
+		candidate := filepath.Join(filepath.Dir(iosWebInspector), "vilox-ios-preview")
+		if info, statErr := os.Stat(candidate); statErr == nil && info.Mode().IsRegular() {
+			iosProvider.PreviewHelper = candidate
+		}
+	} else if payloadDir != "" {
+		candidate := filepath.Join(payloadDir, "bin", "vilox-ios-preview")
+		if info, statErr := os.Stat(candidate); statErr == nil && info.Mode().IsRegular() {
+			iosProvider.PreviewHelper = candidate
+		}
+	}
 	harmonyTool, harmonyToolErr := providers.InstalledToolE("hdc")
 	harmonyProvider := harmony.New(harmonyTool, registry)
 	harmonyProvider.ToolFailure = harmonyToolErr
