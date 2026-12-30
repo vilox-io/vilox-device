@@ -27,6 +27,8 @@ type VideoReader struct {
 	Width, Height int
 	// A plain stream has no device geometry. Keep it viewable with zero
 	// input dimensions until its source supplies a matching session size.
+	// InlineInputSize is specific to the iOS helper; Android uses scrcpy framing.
+	InlineInputSize         bool
 	ResolveInputSize        func(width, height int) (int, int)
 	inputWidth, inputHeight int
 	seq                     uint64
@@ -57,7 +59,18 @@ func (v *VideoReader) Next() (VideoPacket, error) {
 		if width < 1 || height < 1 || width > 8192 || height > 8192 {
 			return packet, errors.New("scrcpy session geometry outside preview budget")
 		}
-		if width != v.Width || height != v.Height {
+		if v.InlineInputSize {
+			var size [8]byte
+			if _, err := io.ReadFull(v.Reader, size[:]); err != nil {
+				return VideoPacket{}, err
+			}
+			iw, ih := int(binary.BigEndian.Uint32(size[:4])), int(binary.BigEndian.Uint32(size[4:]))
+			if iw < 1 || ih < 1 || iw > 16384 || ih > 16384 {
+				return VideoPacket{}, errors.New("invalid preview input geometry")
+			}
+			v.inputWidth, v.inputHeight = iw, ih
+			v.Width, v.Height = width, height
+		} else if width != v.Width || height != v.Height {
 			v.Width, v.Height = width, height
 			v.inputWidth, v.inputHeight = 0, 0
 			if v.ResolveInputSize != nil {

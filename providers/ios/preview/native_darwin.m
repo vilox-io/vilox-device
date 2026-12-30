@@ -1,3 +1,4 @@
+#include <arpa/inet.h>
 //go:build darwin && cgo
 
 #import "native_darwin.h"
@@ -366,11 +367,6 @@ static void viloxVTCallback(
     _encoder = session;
     _pixelPool = pool;
 
-    // Publish input pixel geometry before the scrcpy session packet so the
-    // parent VideoReader's ResolveInputSize has the mapping ready.
-    fprintf(stderr, "IOS_PREVIEW_SIZE %d %d %d %d\n", width, height, inputW, inputH);
-    fflush(stderr);
-
     pthread_mutex_lock(&_lock);
     _encW = width;
     _encH = height;
@@ -378,7 +374,11 @@ static void viloxVTCallback(
     _inputH = inputH;
     // scrcpy 5.0.1 session packet: bit 63 set, low 32 bits of flags = width, size field = height.
     uint64_t sessionFlags = (1ULL << 63) | (uint64_t)(uint32_t)width;
-    BOOL ok = [self writePacketLockedWithFlags:sessionFlags size:(uint32_t)height payload:NULL payloadLen:0];
+    // The private helper appends input geometry to each session header.
+    // Keeping both sizes on stdout prevents races with a separate stderr reader.
+    uint32_t geometry[] = { htonl((uint32_t)inputW), htonl((uint32_t)inputH) };
+    BOOL ok = [self writePacketLockedWithFlags:sessionFlags size:(uint32_t)height
+                                       payload:(const uint8_t *)geometry payloadLen:sizeof(geometry)];
     pthread_mutex_unlock(&_lock);
     if (!ok) {
         [self signalStop];

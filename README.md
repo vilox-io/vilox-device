@@ -102,3 +102,11 @@ Set VERSION before building. Build each release once and reuse its Runtime archi
 ## License
 
 Vilox Device is licensed under the [MIT Non-Commercial License](LICENSE): free for personal, academic, educational and community use; commercial use of any kind requires a separate written license from the copyright holder. See [NOTICE](NOTICE) for third-party components and their own license information.
+
+### iOS preview helper
+
+The macOS host builds `cmd/vilox-ios-preview` from the same revision as
+the iOS provider and embeds the adjacent Info.plist. Only the helper links
+CoreMediaIO. Its private session header carries the encoded dimensions
+followed by two big-endian 32-bit input dimensions. This keeps every frame
+associated with its own touch coordinate space across rotation.

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -79,7 +78,6 @@ type iosPreviewProcess struct {
 	once   sync.Once
 
 	mu      sync.Mutex
-	sizes   map[[2]int][2]int
 	errCode string
 }
 
@@ -96,15 +94,6 @@ func (c *iosPreviewProcess) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (c *iosPreviewProcess) inputSize(width, height int) (int, int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if pair, ok := c.sizes[[2]int{width, height}]; ok {
-		return pair[0], pair[1]
-	}
-	return 0, 0
-}
-
 func (c *iosPreviewProcess) failure() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -115,20 +104,7 @@ func (c *iosPreviewProcess) readStderr(r io.Reader) {
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "IOS_PREVIEW_SIZE ") {
-			fields := strings.Fields(line)
-			if len(fields) == 5 {
-				ew, e1 := strconv.Atoi(fields[1])
-				eh, e2 := strconv.Atoi(fields[2])
-				iw, e3 := strconv.Atoi(fields[3])
-				ih, e4 := strconv.Atoi(fields[4])
-				if e1 == nil && e2 == nil && e3 == nil && e4 == nil && ew > 0 && eh > 0 && iw > 0 && ih > 0 {
-					c.mu.Lock()
-					c.sizes[[2]int{ew, eh}] = [2]int{iw, ih}
-					c.mu.Unlock()
-				}
-			}
-		} else if strings.HasPrefix(line, "IOS_PREVIEW_") {
+		if strings.HasPrefix(line, "IOS_PREVIEW_") {
 			c.mu.Lock()
 			if c.errCode == "" {
 				c.errCode = line
@@ -204,7 +180,6 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, _ string) (*pr
 		stdout: outR,
 		cancel: cancel,
 		done:   make(chan struct{}),
-		sizes:  map[[2]int][2]int{},
 	}
 	stderrDone := make(chan struct{})
 	go func() {
@@ -233,6 +208,6 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, _ string) (*pr
 		}
 		return nil, err
 	}
-	reader.ResolveInputSize = owned.inputSize
+	reader.InlineInputSize = true
 	return reader, nil
 }
