@@ -188,6 +188,13 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	}
 	for {
 		if err := uiTestBridgeRequest(ready, bridge, "hello"); err == nil {
+			// Once the extension is loaded, its session owns the mapped code.
+			// A simulator can disappear before teardown can reach its filesystem.
+			if service.device.Kind == "simulator" {
+				if err := p.removeBridgeMaterial(ctx, service); err != nil {
+					return uiTestBridgeStartFailure("HARMONY_UITEST_BRIDGE_CLEANUP_FAILED", err)
+				}
+			}
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 		}
 		select {
@@ -197,6 +204,8 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 		}
 	}
 }
+
+var errBridgeForwardMissing = errors.New("HARMONY_UITEST_BRIDGE_FORWARD_MISSING")
 
 func (p *Provider) closeBridge(ctx context.Context, target string, bridge uiTestBridge) error {
 	rows, err := p.proxyInventory(ctx, target)
@@ -208,7 +217,7 @@ func (p *Provider) closeBridge(ctx context.Context, target string, bridge uiTest
 		return err
 	}
 	if !present {
-		return errors.New("HARMONY_UITEST_BRIDGE_FORWARD_MISSING")
+		return errBridgeForwardMissing
 	}
 	return uiTestBridgeRequest(ctx, bridge, "close")
 }

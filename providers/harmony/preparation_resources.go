@@ -3,6 +3,7 @@ package harmony
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/vilox-io/vilox-device/contracts"
@@ -41,6 +42,35 @@ func (p *Provider) publishPreparedRoutes(ctx context.Context, d contracts.Device
 	return err
 }
 
+func (p *Provider) removeBridgeMaterial(ctx context.Context, service *editorCaptureService) error {
+	if err := p.verifyWLANPhone(ctx, service.device); err != nil {
+		return err
+	}
+	if _, err := p.runShellScript(ctx, service.device, "rm -f "+word(service.material)); err != nil {
+		return err
+	}
+	service.material = ""
+	return nil
+}
+
+func (p *Provider) releaseBridge(ctx context.Context, service *editorCaptureService) error {
+	err := p.closeBridge(ctx, service.route.target, *service.bridge)
+	if !errors.Is(err, errBridgeForwardMissing) || service.device.Kind != "simulator" {
+		return err
+	}
+	// A missing forward on a connected device is still a cleanup failure.
+	// Check the exact HDC target without performing discovery or reconnecting.
+	state, inventoryErr := p.hdcTCPTargetState(ctx, service.route.target)
+	if state != "Offline" && !errors.Is(inventoryErr, errNoTCPTarget) {
+		return errors.Join(err, inventoryErr)
+	}
+	if !p.simulatorListenerGone(ctx, service.route.target) {
+		return err
+	}
+	slog.WarnContext(ctx, "Harmony simulator gone, UiTest close unconfirmed", "deviceId", service.device.DeviceID, "preparationId", service.preparationID)
+	return nil
+}
+
 // ReleasePreparation ends only this preparation. A delayed workspace detach
 // must not close a newer session on the same device.
 func (p *Provider) ReleasePreparation(ctx context.Context, deviceID, preparationID string) error {
@@ -66,15 +96,10 @@ func (p *Provider) ReleasePreparation(ctx context.Context, deviceID, preparation
 	// The extension must receive its preparation-specific close before the
 	// exact host forward it listens through is removed.
 	if service.bridge != nil {
-		result = errors.Join(result, p.closeBridge(stop, service.route.target, *service.bridge))
+		result = errors.Join(result, p.releaseBridge(stop, service))
 	}
 	if service.material != "" {
-		if err := p.verifyWLANPhone(stop, service.device); err != nil {
-			result = errors.Join(result, err)
-		} else {
-			_, err := p.runShellScript(stop, service.device, "rm -f "+word(service.material))
-			result = errors.Join(result, err)
-		}
+		result = errors.Join(result, p.removeBridgeMaterial(stop, service))
 	}
 	if service.editorPublished {
 		result = errors.Join(result, p.removeReverse(stop, service.route))

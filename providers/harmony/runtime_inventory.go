@@ -189,6 +189,9 @@ func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, b
 	seen := map[string]bool{}
 	for index := 0; index < len(fields); {
 		flag := fields[index]
+		if flag == "-bootMode" {
+			flag = "-bootmode"
+		}
 		if seen[flag] {
 			return "", false
 		}
@@ -287,6 +290,22 @@ func emulatorListenerPorts(raw []byte, pid string) ([]string, bool) {
 	}
 	appendListener()
 	return ports, owner == pid
+}
+
+// HDC can lose a running simulator from its inventory. Only an empty,
+// successful listener search (lsof exits 1 for no matches) proves port loss.
+func (p *Provider) simulatorListenerGone(ctx context.Context, target string) bool {
+	port, local := strings.CutPrefix(target, "127.0.0.1:")
+	if _, valid := validEmulatorPort(port); !local || !valid {
+		return false
+	}
+	_, err := providers.Run(ctx, providers.Command{
+		Tool: p.socketTool, Args: []string{"-nP", "-iTCP:" + port, "-sTCP:LISTEN", "-Fp"},
+		Timeout: 3 * time.Second,
+	})
+	var failure *providers.CommandError
+	return errors.As(err, &failure) && failure.ExitCode == 1 && failure.ContextErr == nil &&
+		failure.OutputComplete && len(failure.Stdout) == 0 && len(failure.Stderr) == 0
 }
 
 func (p *Provider) ownedEmulatorListeners(ctx context.Context, pid, port string) ([]string, error) {
