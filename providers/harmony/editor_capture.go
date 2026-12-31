@@ -108,6 +108,45 @@ func (p *Provider) editorPorts(ctx context.Context, d contracts.Device) (map[int
 	return proxyroute.TCPPorts(raw)
 }
 
+func (p *Provider) previousEditor(deviceID, preparationID string) *editorCaptureService {
+	p.editorMu.Lock()
+	defer p.editorMu.Unlock()
+	for _, service := range p.editorServices {
+		if service.device.DeviceID == deviceID && service.preparationID != preparationID {
+			return service
+		}
+	}
+	return nil
+}
+
+func (p *Provider) reservePreviousEditor(ctx context.Context, r contracts.PreparationRecord, ports map[int]bool, rows []proxyroute.Mapping) error {
+	old := p.previousEditor(r.DeviceID, r.PreparationID)
+	if old == nil || old.route.target != r.BaseDevice.DebugTarget {
+		return nil
+	}
+	old.mu.Lock()
+	defer old.mu.Unlock()
+	if old.closed {
+		return nil
+	}
+	// Check before publishing the new routes. A fresh forward would point
+	// at the new simulator, even when there is no old daemon left to close.
+	if r.BaseDevice.Kind == "simulator" && r.BaseDevice.PlatformIdentityRef == old.device.PlatformIdentityRef {
+		gone, err := p.simulatorBridgeGone(ctx, old, ports, rows)
+		if err != nil {
+			return err
+		}
+		if gone {
+			old.bridge = nil
+		}
+	}
+	// Even if HDC dropped the reverse, its old owner still checks that
+	// endpoint at Bind. Give the replacement a distinct device port.
+	port, _ := strconv.Atoi(strings.TrimPrefix(old.route.deviceNode, "tcp:"))
+	ports[port] = true
+	return nil
+}
+
 func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationRecord, bootstrap providers.NativeBootstrap) (map[string]any, error) {
 	host, err := providers.FreePort()
 	if err != nil {
@@ -119,6 +158,9 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	}
 	rows, err := p.proxyInventory(ctx, r.BaseDevice.DebugTarget)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.reservePreviousEditor(ctx, r, ports, rows); err != nil {
 		return nil, err
 	}
 	hostNode := "tcp:" + strconv.Itoa(host)
