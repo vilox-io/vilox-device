@@ -1304,6 +1304,20 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// A prepared simulator may already use this loopback proxy. Check the
+	// live default network before navigating away from the foreground app.
+	// A pending change still needs its WLAN identity and restoration check.
+	_, restoring := p.pendingMemoryWLANProxy(d.DeviceID)
+	if d.Kind == "simulator" && d.SessionID != "" && !restoring {
+		current, err := p.Registry.DefaultHTTPProxy(ctx, d)
+		if err != nil {
+			return fmt.Errorf("HARMONY_PROXY_ADOPTION_UNVERIFIED: %w", err)
+		}
+		if current.Host == host && current.Port == int64(port) {
+			slog.InfoContext(ctx, "harmony default network proxy already matches", "deviceId", d.DeviceID)
+			return nil
+		}
+	}
 	defer p.leaveSettings(ctx, d)
 	slog.InfoContext(ctx, "harmony proxy apply start", "deviceId", d.DeviceID, "host", host, "port", port)
 	network, current, err := p.readCurrentWLANProxy(ctx, d, "")
