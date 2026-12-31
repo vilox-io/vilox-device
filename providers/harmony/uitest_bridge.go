@@ -19,6 +19,7 @@ import (
 	"github.com/vilox-io/vilox-device/contracts"
 	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox-device/providers"
+	"github.com/vilox-io/vilox-device/proxyroute"
 )
 
 var uiTestPreparationID = regexp.MustCompile(`^prepare_[0-9a-f]{32}$`)
@@ -188,6 +189,13 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	}
 	for {
 		if err := uiTestBridgeRequest(ready, bridge, "hello"); err == nil {
+			// Once the extension is loaded, its session owns the mapped code.
+			// A simulator can disappear before teardown can reach its filesystem.
+			if service.device.Kind == "simulator" {
+				if err := p.removeBridgeMaterial(ctx, service); err != nil {
+					return uiTestBridgeStartFailure("HARMONY_UITEST_BRIDGE_CLEANUP_FAILED", err)
+				}
+			}
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 		}
 		select {
@@ -198,17 +206,15 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	}
 }
 
-func (p *Provider) closeBridge(ctx context.Context, target string, bridge uiTestBridge) error {
-	rows, err := p.proxyInventory(ctx, target)
-	if err != nil {
-		return err
-	}
+var errBridgeForwardMissing = errors.New("HARMONY_UITEST_BRIDGE_FORWARD_MISSING")
+
+func closeBridge(ctx context.Context, rows []proxyroute.Mapping, target string, bridge uiTestBridge) error {
 	present, err := streamForwardPresent(rows, target, "tcp:"+strconv.Itoa(bridge.port), "tcp:"+strconv.Itoa(providers.HarmonyUiTestDevicePort))
 	if err != nil {
 		return err
 	}
 	if !present {
-		return errors.New("HARMONY_UITEST_BRIDGE_FORWARD_MISSING")
+		return errBridgeForwardMissing
 	}
 	return uiTestBridgeRequest(ctx, bridge, "close")
 }
@@ -217,15 +223,7 @@ func (p *Provider) closeBridge(ctx context.Context, target string, bridge uiTest
 // previous preparation is still registered until Bind. Close only its known
 // daemon through the new verified device route, even if the carrier changed.
 func (p *Provider) closePreviousRunner(ctx context.Context, current *editorCaptureService, port int) error {
-	p.editorMu.Lock()
-	var previous *editorCaptureService
-	for _, service := range p.editorServices {
-		if service != current && service.device.DeviceID == current.device.DeviceID {
-			previous = service
-			break
-		}
-	}
-	p.editorMu.Unlock()
+	previous := p.previousEditor(current.device.DeviceID, current.preparationID)
 	if previous == nil {
 		return nil
 	}
@@ -244,7 +242,11 @@ func (p *Provider) closePreviousRunner(ctx context.Context, current *editorCaptu
 		port = previous.bridge.port
 	}
 	bridge := uiTestBridge{preparationID: previous.preparationID, port: port}
-	if err := p.closeBridge(ctx, current.route.target, bridge); err != nil {
+	rows, err := p.proxyInventory(ctx, current.route.target)
+	if err != nil {
+		return err
+	}
+	if err := closeBridge(ctx, rows, current.route.target, bridge); err != nil {
 		return err
 	}
 	previous.bridge = nil

@@ -89,6 +89,8 @@ func (p *Provider) finishWLANSave(ctx context.Context, d contracts.Device) error
 	return nil
 }
 
+var errNoTCPTarget = errors.New("HARMONY_WLAN_TRANSITION_NOT_OBSERVED")
+
 func (p *Provider) hdcTCPTargetState(ctx context.Context, target string) (string, error) {
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"list", "targets", "-v"}, Timeout: 3 * time.Second})
 	if err != nil {
@@ -103,5 +105,5 @@ func (p *Provider) hdcTCPTargetState(ctx context.Context, target string) (string
 			return row.state, nil
 		}
 	}
-	return "", errors.New("HARMONY_WLAN_TRANSITION_NOT_OBSERVED")
+	return "", errNoTCPTarget
 }

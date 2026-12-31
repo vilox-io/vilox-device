@@ -90,9 +90,9 @@ func (p *Provider) stopRunner(ctx context.Context, service *editorCaptureService
 			}
 		}
 	}
-	err = errors.Join(err, p.Registry.Processes.StopAndWait(ctx, service.launcher))
-	service.launcher = ""
-	return err
+	// Keep the launch receipt until release. A replacement can fail after
+	// stopping the runner but before confirming closure of its UiTest bridge.
+	return errors.Join(err, p.Registry.Processes.StopAndWait(ctx, service.launcher))
 }
 
 type runnerIdentity struct {

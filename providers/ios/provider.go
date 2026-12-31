@@ -209,6 +209,10 @@ func configureTestRun(testRun map[string]any, artifact, encoded, runnerBundleID 
 			}
 			env["VILOX_CONNECTION_BASE64"] = encoded
 			target["EnvironmentVariables"] = env
+			// The server runs for the entire preparation. XCTest's automatic
+			// movie grows even while idle, outside Vilox's run evidence.
+			target["SystemAttachmentLifetime"] = "keepNever"
+			target["PreferredScreenCaptureFormat"] = "screenshots"
 			if runnerBundleID != "" {
 				host, ok := target["TestHostBundleIdentifier"].(string)
 				if !ok || (host != builtRunnerBundleID && host != runnerBundleID) {
