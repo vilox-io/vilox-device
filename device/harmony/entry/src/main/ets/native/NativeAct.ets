@@ -30,6 +30,14 @@ export class ActFailure extends Error {
   constructor(code: string) { super(code); this.code = code; }
 }
 export class NativeTargetChanged extends Error {}
+
+// Without a postcondition the executor's SDK reply is the final action
+// fact. A scroll or state change must still be checked against a fresh frame.
+export function completesOnInput(request: NativeActRequest): boolean {
+  return request.action.kind !== 'scrollUntil' && request.action.kind !== 'setChecked' &&
+    (request.verify === undefined || request.verify.kind === 'none') &&
+    (request.capture === undefined || request.capture === 'none');
+}
 interface ResolvedTarget { node?: UINode; bounds: Array<number>; info: NativeActTargetInfo; }
 interface ActionableTarget extends ResolvedTarget { point: Array<number>; }
 interface LocalSelector { nodeId: string; }
@@ -772,7 +780,10 @@ export class NativeAct {
           }
           throw error as Error;
         }
-        if (reply.status === 'completed') { inputsCompleted++; }
+        if (reply.status === 'completed') {
+          inputsCompleted++;
+          if (completesOnInput(request)) { break; }
+        }
         timing?.start('inputSettlement');
         finishStage(); stage = 'verify'; current();
         if (reply.status !== 'completed') {

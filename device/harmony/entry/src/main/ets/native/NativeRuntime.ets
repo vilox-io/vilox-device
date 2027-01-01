@@ -8,7 +8,7 @@ import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeSDKCode } from './NativeReadError';
-import { actNow } from './NativeAct';
+import { actNow, completesOnInput } from './NativeAct';
 import { runtimeBootIdentity } from './RuntimeBoot';
 import { EditorLayoutReader } from './EditorLayout';
 import { UiTestLease, UiTestLaneTimeout } from './UiTestLane';
@@ -140,8 +140,14 @@ export class NativeRuntime {
           if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
         }
       }
-      if (result.failure === undefined && this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
-      if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
+      if (result.failure === undefined && (this.session.status().state === 'stopping' || task.cancelled?.())) {
+        result.failure = 'CANCELLED';
+      }
+      // NativeExecutor checks the deadline after the SDK settles and before
+      // releasing its handles. Only outstanding verification can finish later.
+      if (result.failure === undefined && !completesOnInput(request) && actNow() >= task.deadline!) {
+        result.failure = 'TIMEOUT';
+      }
       return result;
     } finally {
       try { this.session.finish(task); }
@@ -169,6 +175,9 @@ export class NativeRuntime {
         this.session.check(task);
         executed = true;
         result = await this.executor.execute(command, task);
+        if (result.status === 'completed' && actNow() >= task.deadline!) {
+          result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
+        }
       }
       catch (error) {
         const uncertain = task.effectUncertain;
@@ -187,9 +196,6 @@ export class NativeRuntime {
       }
       if (this.session.status().state === 'stopping' && result.status !== 'interrupted') {
         result = this.session.reply(command, 'interrupted', 'NATIVE_SESSION_STOPPING', task.completedEffects > 0);
-      }
-      if (result.status === 'completed' && actNow() >= task.deadline!) {
-        result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
       }
       return result;
     } finally {
