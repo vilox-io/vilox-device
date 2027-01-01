@@ -10,7 +10,7 @@ import display from '@ohos.display';
 import systemDateTime from '@ohos.systemDateTime';
 import { Capability, NativeActRequest, NativeActResult, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard,
   NativeActTargetIdentity, UINode } from '../protocol/Generated';
-import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow,
+import { NativeAct, ActFrame, ActPort, ActFailure, ActCleanupFailure, ActStageTimer, NativeTargetChanged, actNow,
   validateNativeTargetIdentity } from './NativeAct';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { AbilityLaunch } from './AbilityLaunch';
@@ -299,7 +299,12 @@ export class NativeExecutor implements ActPort {
         timing.start('cleanup');
         task.cleanupAttempted = true;
         try { await this.driver.cleanupOwned(true); }
-        catch (error) { replyReturned = false; failedStage = 'cleanup'; throw new ActFailure('CAPTURE_FAILED'); }
+        catch (error) {
+          replyReturned = false; failedStage = 'cleanup';
+          // A completed input has already passed its deadline check.
+          if (replyStatus === 'completed') { throw new ActCleanupFailure(); }
+          throw new ActFailure('CAPTURE_FAILED');
+        }
       } finally {
         timing.stop();
         const ended = actNow();

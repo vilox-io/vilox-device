@@ -29,6 +29,9 @@ export class ActFailure extends Error {
   readonly code: string;
   constructor(code: string) { super(code); this.code = code; }
 }
+export class ActCleanupFailure extends ActFailure {
+  constructor() { super('CAPTURE_FAILED'); }
+}
 export class NativeTargetChanged extends Error {}
 
 // Without a postcondition the executor's SDK reply is the final action
@@ -782,7 +785,10 @@ export class NativeAct {
         }
         if (reply.status === 'completed') {
           inputsCompleted++;
-          if (completesOnInput(request)) { break; }
+          if (completesOnInput(request)) {
+            this.session.checkActive(task);
+            break;
+          }
         }
         timing?.start('inputSettlement');
         finishStage(); stage = 'verify'; current();
@@ -801,11 +807,12 @@ export class NativeAct {
         error instanceof NativeAPIFailure ? 'CAPTURE_FAILED' : stage === 'verify' ? 'VERIFY_FAILED' : stage === 'act' ? 'INJECTION_FAILED' : 'INVALID_REQUEST';
       if (task.effectUncertain) { result.failure = 'INJECTION_UNCONFIRMED'; }
       else if (error instanceof ExecutionStopped || this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
-      else if (task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
+      else if (!(error instanceof ActCleanupFailure) && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
       // A failed action must remain diagnosable even when the device log is truncated.
       // SDK messages may include the text being entered. Only report known types.
       let exceptionType: string | undefined;
       if (error instanceof EditorLayoutFailure) { exceptionType = 'EditorLayoutFailure'; }
+      else if (error instanceof ActCleanupFailure) { exceptionType = 'ActCleanupFailure'; }
       else if (error instanceof NativeAPIFailure) { exceptionType = 'NativeAPIFailure'; }
       else if (error instanceof NativeSelectorUnavailable) { exceptionType = 'NativeSelectorUnavailable'; }
       const scrolling = request.action.kind === 'scrollUntil';

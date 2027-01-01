@@ -58,8 +58,11 @@ export class ExecutionSession {
     return this.reserve(command.requestId, command.sequence);
   }
   beginRead(id: string): ExecutionTask { this.requireSession(id); return this.reserve(); }
-  check(task: ExecutionTask): void {
+  checkActive(task: ExecutionTask): void {
     if (task !== this.active || this.stopping || task.cancelled?.()) { throw new ExecutionStopped(); }
+  }
+  check(task: ExecutionTask): void {
+    this.checkActive(task);
     if (task.deadline !== undefined && systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false) >= task.deadline) {
       throw new ExecutionAdmissionFailure('TIMEOUT');
     }
