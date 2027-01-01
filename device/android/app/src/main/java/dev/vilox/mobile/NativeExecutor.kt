@@ -727,15 +727,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             first.copy(down = down, time = down)
         }
         if (!started) return false
-        val samples = 10
-        for (index in 1..samples) {
-            waitInputUntil(down + duration * index / samples, checkpoint)
-            // A synchronous injection can finish after several more samples
-            // became due. Keep the first movement, midpoint and endpoint even
-            // then, so a slow DOWN cannot turn the swipe into one large jump.
-            val anchor = index == 1 || index == samples / 2 || index == samples
-            if (!anchor && SystemClock.uptimeMillis() >= down + duration * (index + 1) / samples) continue
-            val progress = index.toFloat() / samples
+        // A slow synchronous injection can consume several time slots. Keep
+        // the admitted path in order and wait only for points still ahead.
+        for (index in 1..SWIPE_SAMPLES) {
+            waitInputUntil(down + duration * index / SWIPE_SAMPLES, checkpoint)
+            val progress = index.toFloat() / SWIPE_SAMPLES
             val move = NativeEvent("touch", "move",
                 x = from.first + (to.first - from.first) * progress,
                 y = from.second + (to.second - from.second) * progress, down = down)

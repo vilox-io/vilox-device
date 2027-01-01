@@ -1,6 +1,7 @@
 package dev.vilox.mobile
 
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 
 internal class CaptureChanged(reason: String = "NATIVE_CAPTURE_CHANGED", val rootMissing: Boolean = false) : IllegalStateException(reason)
 internal class CaptureUnavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_UNAVAILABLE", cause)
@@ -42,6 +43,11 @@ internal data class CaptureWindow(
     val touchRegion: List<TouchRect>,
     val exactTouchRegion: Boolean,
 )
+
+// A read without an observation root carries no window inventory. It
+// cannot establish that the keyboard is hidden.
+internal fun List<CaptureWindow>.keyboardVisible(): Boolean? =
+    if (isEmpty()) null else any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 
 internal data class CaptureFingerprint(
     val sessionId: String,

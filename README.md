@@ -38,7 +38,7 @@ Tool `vilox_app` supports list, install (absolute path), launch, stop and uninst
 Add the module at the published release tag:
 
 ```sh
-go get github.com/vilox-io/vilox-device@v0.1.8
+go get github.com/vilox-io/vilox-device@v0.1.9
 ```
 
 ```go
@@ -72,6 +72,23 @@ func inspect() error {
 ```
 
 Set `VILOX_DEVICE_RUNTIME` to the extracted Runtime directory containing `native/`, `templates/` and `device-runtime.json`. After a managed install, that is `~/.vilox-device/versions/VERSION`; keep the module version and the Runtime version identical. Use `client.List(ctx)` to obtain device IDs. Pass explicit context deadlines for bounded work.
+
+### Android observation and gesture diagnostics
+
+Android reports an unavailable root with an incomplete tree and unknown app
+context. In that case keyboard visibility is also unknown. Match the capture
+sequence to `capture_snapshot` in the same session to check whether the window
+list contained an application window.
+
+For a bound swipe, drag or gesture, a changed route stops the first contact.
+The `bound_gesture_rejected` event includes the captured and live bounds. A
+blocked path reports `TARGET_COVERED`. A path that remains reachable on a
+changed route reports `TARGET_NOT_STABLE`. Preflight failures use fixed
+`NATIVE_PREFLIGHT_*` codes.
+
+An explicit swipe sends its ten planned movement samples in order. Each
+injection uses the actual event time and the operation's original deadline.
+Check the destination page or state separately to confirm the app handled it.
 
 ### HarmonyOS observation diagnostics
 
