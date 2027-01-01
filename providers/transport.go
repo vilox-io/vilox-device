@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,29 @@ import (
 // An observation may use the caller's remaining budget while data flows.
 // An unbounded caller still receives the default read deadline.
 const NativeReadTimeout = 10 * time.Second
+
+// Only the fixed integer durations emitted by NativeServer belong in run
+// evidence. Optional metrics never affect whether the frame is accepted.
+func observationTimings(header http.Header) map[string]int64 {
+	var result map[string]int64
+	for _, line := range header.Values("Server-Timing") {
+		for metric := range strings.SplitSeq(line, ",") {
+			stage, duration, ok := strings.Cut(strings.TrimSpace(metric), ";dur=")
+			if !ok || (stage != "observe" && stage != "serialize" && stage != "compress") {
+				continue
+			}
+			ms, err := strconv.ParseUint(duration, 10, 53)
+			if err != nil {
+				continue
+			}
+			if result == nil {
+				result = make(map[string]int64, 3)
+			}
+			result[stage] = int64(ms)
+		}
+	}
+	return result
+}
 
 // A request-scoped timer cannot leak a socket deadline into a reused HTTP
 // connection. A stalled read never replays the request.
@@ -351,6 +375,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if observing {
 		// The device collects the frame before sending headers. The caller's
 		// deadline (or the default above) owns that work.
+		if observation.transferID != "" {
+			r.Header.Set("X-Vilox-Transfer-Id", observation.transferID)
+		}
 		ctx, cancel = context.WithCancelCause(r.Context())
 		defer cancel(nil)
 		r = r.WithContext(ctx)
@@ -360,6 +387,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	resp, e := client.Do(r)
 	if observing {
 		observation.ResponseWaitMs = time.Since(requested).Milliseconds()
+		if e == nil && observation.transferID != "" {
+			observation.deviceStageMs = observationTimings(resp.Header)
+		}
 		if e != nil && errors.Is(context.Cause(ctx), ErrObservationWaitDeadline) {
 			observation.ResponseStage = "waitExpired"
 		} else if e != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -422,8 +452,12 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		}
 	}
 	if e != nil {
-		slog.WarnContext(ctx, "native response body interrupted", "deviceId", a.DeviceID, "method", method,
-			"expectedBytes", resp.ContentLength, "receivedBytes", len(body), "readMs", readMs, "context", context.Cause(ctx))
+		attrs := []any{"deviceId", a.DeviceID, "method", method, "expectedBytes", resp.ContentLength,
+			"receivedBytes", len(body), "readMs", readMs, "context", context.Cause(ctx)}
+		if observing && observation.transferID != "" {
+			attrs = append(attrs, "transferId", observation.transferID, "deviceMs", observation.deviceStageMs)
+		}
+		slog.WarnContext(ctx, "native response body interrupted", attrs...)
 		if ctx.Err() != nil {
 			return fail(observationTransportFailed, &TransportError{Written: true, Cause: context.Cause(ctx)})
 		}
@@ -464,6 +498,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		observation.ResponseStage = "decode"
 	}
 	decodeStarted := time.Now()
+	if observing {
+		defer func() { observation.ResponseDecodeMs = time.Since(decodeStarted).Milliseconds() }()
+	}
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
 	if method == "observe" && resp.Header.Get("Content-Encoding") == "deflate" {
 		wireBytes := len(body)
@@ -505,7 +542,6 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		}
 		observation.ResponseStage = "complete"
 		observation.ResponseReadMs = readMs
-		observation.ResponseDecodeMs = time.Since(decodeStarted).Milliseconds()
 	}
 	return nil
 }
@@ -1096,6 +1132,13 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 			return RawObservation{}, err
 		}
 		var result RawObservation
+		if device.Platform == "harmony" {
+			// The body (including captureSeq) can be cut short. Link this
+			// individual read to the device log before sending the request.
+			var id [16]byte
+			rand.Read(id[:])
+			result.transferID = fmt.Sprintf("%x", id)
+		}
 		request := contracts.NativeObservationRequest{SessionID: device.SessionID, Projection: projection, FollowForeground: options.FollowForeground}
 		err = agent.Call(ctx, "observe", request, &result)
 		return result, err

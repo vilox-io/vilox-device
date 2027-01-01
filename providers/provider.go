@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"maps"
 
 	"github.com/vilox-io/vilox-device/contracts"
 )
@@ -9,6 +10,8 @@ import (
 // RawObservation is the strict native observe reply. Combined reads share
 // a capture sequence, but the tree and pixels are sampled sequentially.
 type RawObservation struct {
+	transferID       string
+	deviceStageMs    map[string]int64
 	ResponseWaitMs   int64  `json:"-"`
 	ResponseBytes    int64  `json:"-"`
 	ResponseLength   int64  `json:"-"`
@@ -28,6 +31,14 @@ type RawObservation struct {
 	SessionID        string
 	KeyboardVisible  *bool
 }
+
+// TransferDiagnostics links an observation to the native send, even when
+// the response body was interrupted before the capture sequence arrived.
+// Device stage durations in milliseconds are included in ResponseWaitMs.
+func (o RawObservation) TransferDiagnostics() (string, map[string]int64) {
+	return o.transferID, maps.Clone(o.deviceStageMs)
+}
+
 type Preparation struct {
 	Artifact, TestArtifact, TeamID, Transport string
 	WorkspaceID                               string

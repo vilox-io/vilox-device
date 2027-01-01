@@ -38,7 +38,7 @@ Tool `vilox_app` supports list, install (absolute path), launch, stop and uninst
 Add the module at the published release tag:
 
 ```sh
-go get github.com/vilox-io/vilox-device@v0.1.7
+go get github.com/vilox-io/vilox-device@v0.1.8
 ```
 
 ```go
@@ -72,6 +72,17 @@ func inspect() error {
 ```
 
 Set `VILOX_DEVICE_RUNTIME` to the extracted Runtime directory containing `native/`, `templates/` and `device-runtime.json`. After a managed install, that is `~/.vilox-device/versions/VERSION`; keep the module version and the Runtime version identical. Use `client.List(ctx)` to obtain device IDs. Pass explicit context deadlines for bounded work.
+
+### HarmonyOS observation diagnostics
+
+Each native observe request carries a host-generated `X-Vilox-Transfer-Id`. Use
+`RawObservation.TransferDiagnostics()` to match a partial or complete response
+to the same `VILOX_NATIVE_CONNECTION` event in the device log. The optional
+`Server-Timing` metrics cover observation (including queueing), JSON and UTF-8
+serialization, and compression when applied. All three occur within the host's
+wait for response headers. The `request_settled` event also measures the native
+socket send, which can overlap the host's body read. Delivery through the HDC
+forward is confirmed by the byte counts on the host.
 
 ## Signing and building
 
