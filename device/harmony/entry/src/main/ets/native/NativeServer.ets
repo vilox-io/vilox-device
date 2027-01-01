@@ -5,6 +5,7 @@ import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
+import { ActStageTimer } from './NativeAct';
 import { EditorLayoutReader } from './EditorLayout';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { SchemaValidator } from './SchemaValidator';
@@ -74,6 +75,8 @@ export class NativeServer {
     let unavailable = false;
     const connectionId = this.config.preparationId + ':' + String(++this.connectionSequence);
     let requestSequence = 0; let method = 'none';
+    let transferId: string | undefined;
+    let timing: ActStageTimer | undefined;
     let closeEventObserved = false; let closeRequested = false; let closeCompleted = false;
     let closePromise: Promise<void> | undefined; let listenersDetached = false;
     let sendStarted = false; let sendCompleted = false;
@@ -82,6 +85,7 @@ export class NativeServer {
       // request/response bodies or arbitrary parsing/handler exception messages.
       console.info('VILOX_NATIVE_CONNECTION ' + JSON.stringify({ event: event, connectionId: connectionId,
         requestSequence: requestSequence, method: method, clock: 'harmony.STARTUP.ms',
+        transferId: transferId, deviceMs: event === 'request_settled' ? timing?.stageMs : undefined,
         timeMs: systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false),
         handling: handling, unavailable: unavailable, closeEventObserved: closeEventObserved,
         closeRequested: closeRequested, closeCompleted: closeCompleted, sendStarted: sendStarted, sendCompleted: sendCompleted,
@@ -124,12 +128,14 @@ export class NativeServer {
     diagnostic('accepted');
     const respond = async (status: string, result: Object, keep: boolean, deflate: boolean = false,
       current?: () => void): Promise<void> => {
+      timing?.start('serialize');
       const body = JSON.stringify(result);
       const encoder = new util.TextEncoder();
       const raw = encoder.encodeInto(body);
       let payload = raw;
       let encoding = '';
       if (deflate && raw.length >= 16384) {
+        timing?.start('compress');
         const zip = zlib.createZipSync();
         const output = new ArrayBuffer(await zip.compressBound(raw.length));
         const info = await zip.compress2(output, raw.buffer, zlib.CompressLevel.COMPRESS_LEVEL_BEST_SPEED, raw.length);
@@ -137,7 +143,17 @@ export class NativeServer {
         payload = new Uint8Array(output, 0, info.destLen);
         encoding = 'Content-Encoding: deflate\r\n';
       }
-      const header = encoder.encodeInto('HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\n' + encoding +
+      timing?.stop();
+      // The native send has not started yet. Its duration belongs only in
+      // request_settled, correlated with the host even for a partial body.
+      let metrics = '';
+      if (timing !== undefined) {
+        const ms = timing.stageMs;
+        metrics = 'Server-Timing: observe;dur=' + String(ms['observe']) + ', serialize;dur=' + String(ms['serialize']);
+        if (ms['compress'] !== undefined) { metrics += ', compress;dur=' + String(ms['compress']); }
+        metrics += '\r\n';
+      }
+      const header = encoder.encodeInto('HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\n' + encoding + metrics +
         'Content-Length: ' + String(payload.length) + '\r\nConnection: ' + (keep ? 'keep-alive' : 'close') + '\r\n\r\n');
       const response = new Uint8Array(header.length + payload.length);
       response.set(header);
@@ -149,13 +165,18 @@ export class NativeServer {
       }
       if (method === 'observe') {
         console.info('VILOX_OBSERVATION_BYTES sequence=' + String(requestSequence) +
+          (transferId !== undefined ? ' transferId=' + transferId : '') +
           ' json=' + String(raw.length) + ' wire=' + String(payload.length));
       }
       sendStarted = true; sendCompleted = false; diagnostic('response_send_started');
+      timing?.start('send');
       try {
         await connection.send({ data: response.buffer });
-        sendCompleted = true; diagnostic('response_send_completed');
-      } catch (error) { diagnostic('response_send_failed', error as BusinessError); throw error as Error; }
+      } catch (error) {
+        diagnostic('response_send_failed', error as BusinessError);
+        throw error as Error;
+      } finally { timing?.stop(); }
+      sendCompleted = true; diagnostic('response_send_completed');
     };
     const pump = (): void => {
       if (handling || unavailable || data.length === 0) { return; }
@@ -171,6 +192,7 @@ export class NativeServer {
         if (first.length !== 3 || first[0] !== 'POST' || first[2] !== 'HTTP/1.1') { throw new Error('request method/version'); }
         let size: number | undefined;
         let readLifetime: string | undefined;
+        let requestTransferId: string | undefined;
         let connectionClose = false;
         let deflate = false;
         for (let i = 1; i < headers.length; i++) {
@@ -178,6 +200,7 @@ export class NativeServer {
           if (colon <= 0) { throw new Error('request header malformed'); }
           const key = headers[i].slice(0, colon).toLowerCase();
           const value = headers[i].slice(colon + 1).trim();
+          if (key === 'x-vilox-transfer-id' && /^[0-9a-f]{32}$/.test(value)) { requestTransferId = value; }
           if (key === 'accept-encoding' && value.toLowerCase() === 'deflate') { deflate = true; }
           if (key === 'transfer-encoding') { throw new Error('transfer encoding unsupported'); }
           if (key === 'content-length') {
@@ -197,6 +220,8 @@ export class NativeServer {
         data = data.slice(offset + size);
         handling = true;
         method = requestMethod(first[1]); requestSequence++;
+        transferId = method === 'observe' ? requestTransferId : undefined;
+        timing = method === 'observe' ? new ActStageTimer() : undefined;
         sendStarted = false; sendCompleted = false; diagnostic('request_received');
         if (this.closing) { close(); return; }
         // Only the host that launched this exact test can finish it. Closing
@@ -239,12 +264,15 @@ export class NativeServer {
         // Internal callers explicitly bind act lifetime to the connection.
         // A normal HTTP half-close carries no cancellation intent.
         const cancelled = method === 'act' && readLifetime === 'connection' ? (): boolean => unavailable : undefined;
+        timing?.start('observe');
         this.handle(first[1], body, current, cancelled).then(async (result: Object) => {
+          timing?.stop();
           if (current) { current(); }
           stage = RequestStage.Send;
           await respond('200 OK', result, keep, method === 'observe' && deflate, current);
           if (!keep || unavailable) { await close(); }
         }).catch(async (error: Error) => {
+          timing?.stop();
           if (error instanceof NativeReadAbandoned) { await close(); return; }
           const failedStage = stage;
           this.failureDiagnostic('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage + ' connectionId=' + connectionId);
@@ -273,6 +301,7 @@ export class NativeServer {
           await close();
         }).finally((): void => {
           handling = false; diagnostic('request_settled');
+          timing = undefined; transferId = undefined;
           if (keep && !unavailable) { pump(); }
         });
       } catch (error) { diagnostic('request_parse_failed'); close(); }
