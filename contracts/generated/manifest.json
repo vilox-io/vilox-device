@@ -4,7 +4,7 @@
   "nativeSchemaHash": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
   "nativeProtocolVersion": "2.0.0",
   "files": {
-    "contracts/generated.go": "d8da134406c9234e455faf668a1225c4750f61c6a160f338828a6357d73b86b2",
+    "contracts/generated.go": "507b7415655035baee38e848fe4556d0c98f74719272a9278865037d2817738e",
     "contracts/schema.json": "fdf135ff2282329f0898f1984d3f2951709e9cd8f424ba498457f2f94154291c",
     "contracts/generated/native-schema.json": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
     "device/android/app/src/main/java/dev/vilox/mobile/protocol/Generated.kt": "5961392d99b52a6aca81a37959647dc40f711cd62ac3c4ac4a72c9d9f76c4df1",
@@ -13,10 +13,10 @@
     "device/ios/Shared/schema.json": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "d9b62aea78e8d2480f2b4217398f804c407d19a1356efcc193dbba03f6d93a8a",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "27e0081a5827c23988f566ed2764b45668f22ebcd654e972c7a3471f8e80a01f",
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "c6589fe0f500d44269d4b4be5dc3c4d7a7c77b6593bcc56c375acd9446e729a7",
     "device/ios/Shared/NativeIdentity.swift": "3aff7f2334fd316605008607dbdf207b71dc8d9f3e0656ba81ef056b074e2854",
     "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "3b2f12ad8533731575e93b861adc0e01c97ee228277e33b3016a60c527e006a7",
-    "device/android/app/executor-version.properties": "6a61c28708212029732920931d04d4a2cc8d0803a964fa4ebf3ac5593b111b57",
-    "contracts/generated/native-source-manifest.json": "3ac957eb3fd55c66393e8df113d835f3e660146f1fbc2e81eaa87993eba4591c"
+    "device/android/app/executor-version.properties": "e83e5dcc65de30c33804c587446fdc2b4559972cfaa40472aa773ba9302d0e99",
+    "contracts/generated/native-source-manifest.json": "7c034c6caa728a60a3ef95f885d4df7000bc16a5a9f7c1eeb6228e9ad557cf10"
   }
 }

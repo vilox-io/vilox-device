@@ -73,6 +73,19 @@ func inspect() error {
 
 Set `VILOX_DEVICE_RUNTIME` to the extracted Runtime directory containing `native/`, `templates/` and `device-runtime.json`. After a managed install, that is `~/.vilox-device/versions/VERSION`; keep the module version and the Runtime version identical. Use `client.List(ctx)` to obtain device IDs. Pass explicit context deadlines for bounded work.
 
+### Android observation and gesture diagnostics
+
+Android reports an unavailable root with an incomplete tree and unknown app
+context. In that case keyboard visibility is also unknown. Match the capture
+sequence to `capture_snapshot` in the same session to check whether the window
+list contained an application window.
+
+For a bound swipe, drag or gesture, a changed route stops the first contact.
+The `bound_gesture_rejected` event includes the captured and live bounds. A
+blocked path reports `TARGET_COVERED`. A path that remains reachable on a
+changed route reports `TARGET_NOT_STABLE`. Preflight failures use fixed
+`NATIVE_PREFLIGHT_*` codes.
+
 ### HarmonyOS observation diagnostics
 
 Each native observe request carries a host-generated `X-Vilox-Transfer-Id`. Use

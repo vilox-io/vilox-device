@@ -454,10 +454,14 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         catch (error: NativeActAbort) { outcome = error.code; throw error }
         finally {
             val latest = eventGeneration.latestEvent()
+            val rootFailure = if (invalidation != "root_unavailable") null
+                else if (observedWindows?.any { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } == true)
+                    "application_root_unavailable" else "no_application_window"
             android.util.Log.i("ViloxTiming", JSONObject().put("event", "capture_snapshot")
                 .put("sessionId", sessionId).put("captureSeq", timing?.captureSeq ?: capture)
                 .put("projection", timing?.projection ?: JSONObject.NULL).put("attempt", timing?.attempts ?: JSONObject.NULL)
                 .put("outcome", outcome).put("invalidation", invalidation ?: JSONObject.NULL)
+                .put("rootFailure", rootFailure)
                 .put("lastStage", timing?.stage ?: JSONObject.NULL).put("totalNs", SystemClock.elapsedRealtimeNanos() - started)
                 .put("generationBefore", generation).put("generationAfter", latest.generation).put("startedAtUptimeMs", startedAtUptimeMs)
                 .put("rootWindowId", rootWindow ?: JSONObject.NULL).put("visitedNodeCount", budget.nodes)
@@ -556,8 +560,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 .put("appContext", source.fingerprint.app).put("captureSeq", capture)
                 .put("sessionId", source.fingerprint.sessionId)
                 .put("viewport", renderViewport(size.x, size.y))
-                .apply { if ((fields == null || "keyboardVisible" in fields) && source.fingerprint.windows.isNotEmpty())
-                    put("keyboardVisible", source.fingerprint.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) }
+                .apply {
+                    if (fields == null || "keyboardVisible" in fields) {
+                        source.fingerprint.windows.keyboardVisible()?.let { put("keyboardVisible", it) }
+                    }
+                }
         } finally { releaseTargets(source.targets) }
     }
 
@@ -565,8 +572,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val result = JSONObject().put("projection", projection)
             .put("appContext", frame.app).put("captureSeq", capture).put("sessionId", frame.sessionId)
             .put("viewport", renderViewport(frame.width, frame.height))
-        if (projection != "pixels") result.put("treeStructure", "hierarchical").put("treeComplete", frame.treeComplete)
-            .put("tree", frame.nodes).put("keyboardVisible", frame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
+        if (projection != "pixels") {
+            result.put("treeStructure", "hierarchical").put("treeComplete", frame.treeComplete).put("tree", frame.nodes)
+            frame.windows.keyboardVisible()?.let { result.put("keyboardVisible", it) }
+        }
         if (screenshot != null) {
             result.put("screenshot", screenshot)
             result.put("screenReadMs", timing.screenshotNs / 1_000_000)
@@ -734,8 +743,26 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
         val windows = inputWindows(source.app, source.windowId, current)
         // An observation-bound input can never change its recorded receiver.
-        if (pointer && !touchGeometry(source).sameRouting(windows)) throw NativeActAbort("TARGET_COVERED")
+        if (!pointer || touchGeometry(source).sameRouting(windows)) return
+        val operation = command.getString("operation")
+        if (operation !in listOf("swipe", "gesture", "drag")) throw NativeActAbort("TARGET_COVERED")
+
+        // The bound path passed preflight. Diagnose a changed receiver with
+        // this same live window sample, before any DOWN can be injected.
+        val live = TouchGeometry(source.windowId, windows, source.width, source.height)
+        val blocker = live.pathBlocker(gesturePoint(params, "from"), gesturePoint(params, "to"))
+        val code = if (blocker == null) "TARGET_NOT_STABLE" else "TARGET_COVERED"
+        android.util.Log.i("ViloxTiming", JSONObject().put("event", "bound_gesture_rejected")
+            .put("captureSeq", command.getJSONObject("observation").getString("captureSeq"))
+            .put("windowId", source.windowId)
+            .put("capturedBounds", JSONArray(source.windows.single { it.id == source.windowId }.bounds))
+            .put("liveBounds", JSONArray(windows.single { it.id == source.windowId }.bounds))
+            .put("pathBlocker", blocker?.name ?: JSONObject.NULL).put("code", code).toString())
+        throw NativeActAbort(code)
     }
+
+    private fun gesturePoint(params: JSONObject, key: String): Pair<Float, Float> =
+        params.getJSONArray(key).let { it.getDouble(0).toFloat() to it.getDouble(1).toFloat() }
 
     fun validate(command: JSONObject, current: () -> Unit) {
         current()
@@ -750,6 +777,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             return
         }
         val source = frame(command)
+        NativePreflight.require(source.app != "unknown", NativePreflight.Code.APP_CONTEXT_UNAVAILABLE)
         NativePreflight.require(source.app == app, NativePreflight.Code.APP_CONTEXT_CHANGED)
         if (operation == "type") return
         val size = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { displaySize() }
@@ -765,10 +793,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 NativePreflight.require(point.length() == 2 && validPoint(point.getDouble(0), point.getDouble(1)),
                     if (key == "from") NativePreflight.Code.GESTURE_START_COVERED else NativePreflight.Code.GESTURE_END_COVERED)
             }
-            val from = params.getJSONArray("from")
-            val to = params.getJSONArray("to")
-            touch!!.requirePath(from.getDouble(0).toFloat() to from.getDouble(1).toFloat(),
-                to.getDouble(0).toFloat() to to.getDouble(1).toFloat())
+            touch!!.requirePath(gesturePoint(params, "from"), gesturePoint(params, "to"))
         }
         if (operation == "pinch") {
             if (params.has("selector")) { bounds(params, command); return }

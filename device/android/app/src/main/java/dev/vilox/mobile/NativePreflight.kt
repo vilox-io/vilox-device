@@ -6,7 +6,7 @@ internal object NativePreflight {
         APP_OUT_OF_SCOPE, GEOMETRY, EDITABLE_TARGET, TARGET_POINT, TEXT_VALUE,
         SELECTOR_NOT_UNIQUE, TARGET_NOT_ENABLED, TARGET_NOT_VISIBLE,
         TARGET_NOT_EDITABLE, TEXT_ACTION_UNSUPPORTED,
-        CAPTURE_FRAME_INVALID, APP_CONTEXT_CHANGED, VIEWPORT_CHANGED,
+        CAPTURE_FRAME_INVALID, APP_CONTEXT_UNAVAILABLE, APP_CONTEXT_CHANGED, VIEWPORT_CHANGED,
         OWNED_TOUCH_REGION_UNAVAILABLE,
         INPUT_DISPLAY_UNAVAILABLE, GESTURE_START_COVERED, GESTURE_END_COVERED, GESTURE_PATH_COVERED
     }
@@ -21,6 +21,6 @@ internal object NativePreflight {
     catch (error: Rejected) { throw error }
     catch (_: Exception) { throw Rejected(code) }
 
-    fun terminalBasis(error: Exception): String = "operation_preflight_rejected" +
-        ((error as? Rejected)?.let { ":" + it.code.name.lowercase() } ?: "")
+    fun terminalBasis(error: Exception): String =
+        if (error is Rejected) "NATIVE_PREFLIGHT_${error.code.name}" else "NATIVE_PREFLIGHT_REJECTED"
 }
