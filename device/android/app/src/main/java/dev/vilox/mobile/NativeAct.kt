@@ -396,12 +396,16 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 }
             } finally { Log.i("ViloxTiming", summary.toString()) }
         }
-        // ready() and the search loop can consume the same completed quiet
-        // window. Any new observation has a distinct capture sequence.
-        var confirmedScrollFrame: ActFrame? = null
+        // Admission and search share one decision for the exact frozen frame.
+        // A new frame can change even when its event generation is unchanged.
+        var lastVisibility: ScrollVisibility? = null
+        fun decision(frame: ActFrame, visible: Boolean) =
+            ScrollVisibility(frame, visible).also { lastVisibility = it }
+
         fun scrollVisibility(initial: ActFrame, waitForForeground: Boolean = false): ScrollVisibility {
-            if (initial === confirmedScrollFrame) return ScrollVisibility(initial, true)
-            val first = visibleScrollTarget(initial) ?: return ScrollVisibility(initial, false)
+            val previous = lastVisibility
+            if (previous != null && previous.frame === initial) return previous
+            val first = visibleScrollTarget(initial) ?: return decision(initial, false)
             // Every caller shares this terminal appearance claim. A positive
             // answer decides that no more input is needed, so it must observe
             // the target itself in one quiet pair: a single frame can race the
@@ -419,7 +423,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     // stability policy used for pointer admission.
                     val foregroundMissesBeforeSample = foregroundMisses
                     val nextFrame = sample(true, waitForForeground)
-                    val next = visibleScrollTarget(nextFrame) ?: return ScrollVisibility(nextFrame, false)
+                    val next = visibleScrollTarget(nextFrame) ?: return decision(nextFrame, false)
                     // The IME can resize the viewport before the destination itself moves.
                     if (foregroundMisses != foregroundMissesBeforeSample || baseline.regionBounds != next.regionBounds ||
                         !equivalent(baseline.target, next.target)) {
@@ -428,8 +432,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         stableSince = now()
                     }
                     if (now() - stableSince >= targetStabilityWindowMs) {
-                        confirmedScrollFrame = nextFrame
-                        return ScrollVisibility(nextFrame, true)
+                        return decision(nextFrame, true)
                     }
                 }
             } finally { scrollVisibilityBaseline = null }
