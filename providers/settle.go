@@ -24,13 +24,20 @@ func SettleObservationConflict(ctx context.Context, deadline time.Time, err erro
 	if !observationConflict(err) {
 		return err
 	}
-	if time.Now().After(deadline) {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
 		return err
 	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(min(100*time.Millisecond, remaining)):
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !time.Now().Before(deadline) {
+			return err
+		}
 		return nil
 	}
 }
