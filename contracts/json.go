@@ -27,6 +27,21 @@ func DecodeJSON(data []byte, value any) error {
 }
 
 func JSONInteger(value any) (int64, bool) {
+	// These concrete types have no custom JSON encoding. Only accept a
+	// Number directly when it is already a canonical decimal integer.
+	switch n := value.(type) {
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case json.Number:
+		if len(n) > 64 || strings.ContainsAny(string(n), ".eE") {
+			break
+		}
+		if v, err := n.Int64(); err == nil && strconv.FormatInt(v, 10) == string(n) {
+			return v, true
+		}
+	}
 	raw, err := json.Marshal(value)
 	if err != nil || len(raw) > 64 {
 		return 0, false
