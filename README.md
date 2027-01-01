@@ -38,7 +38,7 @@ Tool `vilox_app` supports list, install (absolute path), launch, stop and uninst
 Add the module at the published release tag:
 
 ```sh
-go get github.com/vilox-io/vilox-device@v0.1.7
+go get github.com/vilox-io/vilox-device@v0.1.8
 ```
 
 ```go
