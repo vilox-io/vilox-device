@@ -62,19 +62,25 @@ type matchSet struct {
 	values  []truth
 	outside truth
 }
+
+type branch struct {
+	parent, end   int
+	depth, visits int
+	children      []int
+}
+
 type evaluator struct {
-	nodes           []contracts.UINode
-	parents         []int
-	children        [][]int
-	roots           []int
-	all             []int
-	complete        bool
+	nodes           []*contracts.UINode
+	hierarchy       []branch
+	roots, all      []int
 	work, textBytes int
 	reasons         map[string]bool
 }
 
-func (e *evaluator) tick() error {
-	e.work++
+func (e *evaluator) tick() error { return e.charge(1) }
+
+func (e *evaluator) charge(visits int) error {
+	e.work += visits
 	if e.work > contracts.SelectorEvaluationNodes {
 		return errors.New("SELECTOR_EVALUATION_BUDGET")
 	}
@@ -133,38 +139,22 @@ func (e *evaluator) predicate(node contracts.UINode, predicate predicate) (truth
 	}
 	return e.textMatch(text, predicate.text)
 }
-func (e *evaluator) descendants(parent int, domain []int) ([]int, error) {
-	result := []int{}
-	for _, index := range domain {
-		if err := e.tick(); err != nil {
-			return nil, err
-		}
-		for p := e.parents[index]; p >= 0; p = e.parents[p] {
-			if err := e.tick(); err != nil {
-				return nil, err
-			}
-			if p == parent {
-				result = append(result, index)
-				break
-			}
-		}
-	}
-	return result, nil
-}
 
-func (e *evaluator) allNodes() []int {
-	if e.all == nil {
-		e.all = make([]int, len(e.nodes))
-		for index := range e.all {
-			e.all[index] = index
-		}
-	}
-	return e.all
+// Every scope is either the whole preorder or a complete subtree without
+// its root. Preserve the selector budget of scanning that scope: one visit
+// per node plus its ancestors, stopping at parent for nodes in the subtree.
+func (e *evaluator) descendants(parent int, domain []int) ([]int, error) {
+	anchor := e.hierarchy[parent]
+	first := e.hierarchy[domain[0]]
+	last := e.hierarchy[domain[len(domain)-1]]
+	visits := last.visits - first.visits + first.depth + 1
+	descendants := e.all[parent+1 : anchor.end]
+	return descendants, e.charge(visits - anchor.depth*len(descendants))
 }
 
 func (e *evaluator) siblings(index int) []int {
-	if parent := e.parents[index]; parent >= 0 {
-		return e.children[parent]
+	if parent := e.hierarchy[index].parent; parent >= 0 {
+		return e.hierarchy[parent].children
 	}
 	return e.roots
 }
@@ -172,7 +162,7 @@ func (e *evaluator) siblings(index int) []int {
 func (e *evaluator) axisCandidates(anchor int, expression *expressionNode) ([]int, error) {
 	candidates := []int{}
 	if expression.kind == "ancestor" {
-		for parent := e.parents[anchor]; parent >= 0; parent = e.parents[parent] {
+		for parent := e.hierarchy[anchor].parent; parent >= 0; parent = e.hierarchy[parent].parent {
 			if err := e.tick(); err != nil {
 				return nil, err
 			}
@@ -265,7 +255,7 @@ func (e *evaluator) evaluateRelation(expression *expressionNode, domain []int, c
 	if expression.kind == "child" {
 		// The enclosing row may itself be the parent of a scoped child.
 		anchorExpr, matchExpr = expression.parent, expression.locator
-		anchorsIn = e.allNodes()
+		anchorsIn = e.all
 	}
 	anchors, err := e.evaluate(anchorExpr, anchorsIn, complete)
 	if err != nil {
@@ -288,7 +278,7 @@ func (e *evaluator) evaluateRelation(expression *expressionNode, domain []int, c
 		if anchors.values[anchor] == selectorFalse {
 			continue
 		}
-		candidates := e.children[anchor]
+		candidates := e.hierarchy[anchor].children
 		if expression.kind != "child" {
 			candidates, err = e.axisCandidates(anchor, expression)
 			if err != nil {
@@ -313,16 +303,25 @@ func (e *evaluator) evaluate(expression *expressionNode, domain []int, complete 
 	if err := e.tick(); err != nil {
 		return matchSet{}, err
 	}
-	result := e.blank()
+	var outside truth
 	if !complete && !expression.anchored {
-		result.outside = e.unavailable("TREE_COMPLETENESS_UNAVAILABLE")
+		outside = e.unavailable("TREE_COMPLETENESS_UNAVAILABLE")
 	}
+	switch expression.kind {
+	case "ancestor", "sibling", "child":
+		return e.evaluateRelation(expression, domain, complete)
+	case "filter":
+		return e.filter(expression, domain, complete)
+	}
+
+	result := e.blank()
+	result.outside = outside
 	switch expression.kind {
 	case "":
 		for _, index := range domain {
 			value := selectorTrue
 			for _, predicate := range expression.predicates {
-				matched, err := e.predicate(e.nodes[index], predicate)
+				matched, err := e.predicate(*e.nodes[index], predicate)
 				if err != nil {
 					return result, err
 				}
@@ -412,7 +411,7 @@ func (e *evaluator) evaluate(expression *expressionNode, domain []int, complete 
 				continue
 			}
 			ancestor := selectorFalse
-			for parent := e.parents[index]; parent >= 0; parent = e.parents[parent] {
+			for parent := e.hierarchy[index].parent; parent >= 0; parent = e.hierarchy[parent].parent {
 				if err := e.tick(); err != nil {
 					return result, err
 				}
@@ -423,87 +422,87 @@ func (e *evaluator) evaluate(expression *expressionNode, domain []int, complete 
 			}
 			result.values[index] = selectorAnd(children.values[index], ancestor)
 		}
-	case "ancestor", "sibling", "child":
-		return e.evaluateRelation(expression, domain, complete)
-	case "filter":
-		base, err := e.evaluate(expression.locator, domain, complete)
+	}
+	return result, nil
+}
+
+func (e *evaluator) filter(expression *expressionNode, domain []int, complete bool) (matchSet, error) {
+	result, err := e.evaluate(expression.locator, domain, complete)
+	if err != nil {
+		return result, err
+	}
+	for _, index := range domain {
+		if result.values[index] == selectorFalse {
+			continue
+		}
+		descendants, err := e.descendants(index, domain)
 		if err != nil {
 			return result, err
 		}
-		result = base
-		for _, index := range domain {
-			if result.values[index] == selectorFalse {
+		for _, condition := range []struct {
+			expression *expressionNode
+			negative   bool
+		}{{expression.has, false}, {expression.hasNot, true}} {
+			if condition.expression == nil {
 				continue
 			}
-			descendants, err := e.descendants(index, domain)
+			set, err := e.evaluate(condition.expression, descendants, complete)
 			if err != nil {
 				return result, err
 			}
-			for _, condition := range []struct {
-				expression *expressionNode
-				negative   bool
-			}{{expression.has, false}, {expression.hasNot, true}} {
-				if condition.expression == nil {
-					continue
+			value := selectorExists(set, descendants)
+			if condition.negative {
+				value = selectorNot(value)
+			}
+			result.values[index] = selectorAnd(result.values[index], value)
+		}
+		if expression.hasText != nil || expression.hasNotText != nil {
+			value := selectorTrue
+			parts := []string{}
+			bytes := -1
+			if !complete {
+				value = e.unavailable("TEXT_SCOPE_INCOMPLETE")
+			}
+			for _, position := range e.all[index:e.hierarchy[index].end] {
+				node := e.nodes[position]
+				available := true
+				for _, field := range node.UnavailableFields {
+					if field == "text" {
+						available = false
+					}
 				}
-				set, err := e.evaluate(condition.expression, descendants, complete)
-				if err != nil {
+				if !available || len(node.Text) > contracts.SelectorTextBytes || !utf8.ValidString(node.Text) {
+					value = e.unavailable("ATTRIBUTE_UNAVAILABLE:text")
+				}
+				if err := e.tick(); err != nil {
 					return result, err
 				}
-				value := selectorExists(set, descendants)
-				if condition.negative {
-					value = selectorNot(value)
-				}
-				result.values[index] = selectorAnd(result.values[index], value)
+				parts = append(parts, node.Text)
+				bytes += len(node.Text) + 1
 			}
-			if expression.hasText != nil || expression.hasNotText != nil {
-				value := selectorTrue
-				parts := []string{}
-				bytes := -1
-				if !complete {
-					value = e.unavailable("TEXT_SCOPE_INCOMPLETE")
+			if value == selectorTrue {
+				if bytes > contracts.SelectorEvaluationTextBytes-e.textBytes {
+					return result, errors.New("SELECTOR_EVALUATION_BUDGET")
 				}
-				for _, position := range append([]int{index}, descendants...) {
-					node := e.nodes[position]
-					available := true
-					for _, field := range node.UnavailableFields {
-						if field == "text" {
-							available = false
-						}
+				text := strings.Join(parts, " ")
+				for _, condition := range []struct {
+					matcher  *textMatcher
+					negative bool
+				}{{expression.hasText, false}, {expression.hasNotText, true}} {
+					if condition.matcher == nil {
+						continue
 					}
-					if !available || len(node.Text) > contracts.SelectorTextBytes || !utf8.ValidString(node.Text) {
-						value = e.unavailable("ATTRIBUTE_UNAVAILABLE:text")
-					}
-					if err := e.tick(); err != nil {
+					matched, err := e.textMatch(text, condition.matcher)
+					if err != nil {
 						return result, err
 					}
-					parts = append(parts, node.Text)
-					bytes += len(node.Text) + 1
-				}
-				if value == selectorTrue {
-					if bytes > contracts.SelectorEvaluationTextBytes-e.textBytes {
-						return result, errors.New("SELECTOR_EVALUATION_BUDGET")
+					if condition.negative {
+						matched = selectorNot(matched)
 					}
-					text := strings.Join(parts, " ")
-					for _, condition := range []struct {
-						matcher  *textMatcher
-						negative bool
-					}{{expression.hasText, false}, {expression.hasNotText, true}} {
-						if condition.matcher == nil {
-							continue
-						}
-						matched, err := e.textMatch(text, condition.matcher)
-						if err != nil {
-							return result, err
-						}
-						if condition.negative {
-							matched = selectorNot(matched)
-						}
-						value = selectorAnd(value, matched)
-					}
+					value = selectorAnd(value, matched)
 				}
-				result.values[index] = selectorAnd(result.values[index], value)
 			}
+			result.values[index] = selectorAnd(result.values[index], value)
 		}
 	}
 	return result, nil
@@ -529,15 +528,19 @@ func Resolve(observation Tree, selector any) (Resolution, error) {
 	if expression.hierarchy && observation.TreeStructure != "hierarchical" {
 		return resolution, ErrHierarchyUnavailable
 	}
-	e := &evaluator{complete: observation.TreeComplete != nil && *observation.TreeComplete, reasons: map[string]bool{}}
-	seen := map[string]bool{}
+	const maxNodes = 10000
+	capacity := min(len(observation.Tree), maxNodes)
+	e := &evaluator{nodes: make([]*contracts.UINode, 0, capacity), reasons: map[string]bool{}}
+	seen := make(map[string]bool, capacity)
+	visits := 0
 	var flatten func([]contracts.UINode, int, int) error
 	flatten = func(nodes []contracts.UINode, parent, depth int) error {
 		if depth > 64 {
 			return errors.New("NATIVE_TREE_BUDGET")
 		}
-		for _, node := range nodes {
-			if len(e.nodes) >= 10000 || node.NodeID == "" || seen[node.NodeID] {
+		for i := range nodes {
+			node := &nodes[i]
+			if len(e.nodes) >= maxNodes || node.NodeID == "" || seen[node.NodeID] {
 				return errors.New("NATIVE_NODE_IDENTITY_INVALID")
 			}
 			if observation.TreeStructure == "flat" && len(node.Children) > 0 {
@@ -546,15 +549,21 @@ func Resolve(observation Tree, selector any) (Resolution, error) {
 			seen[node.NodeID] = true
 			index := len(e.nodes)
 			e.nodes = append(e.nodes, node)
-			e.parents = append(e.parents, parent)
-			e.children = append(e.children, nil)
-			if parent < 0 {
-				e.roots = append(e.roots, index)
-			} else {
-				e.children[parent] = append(e.children[parent], index)
+			if expression.hierarchy {
+				visits += depth + 1
+				e.hierarchy = append(e.hierarchy, branch{parent: parent, depth: depth, visits: visits})
+				if parent < 0 {
+					e.roots = append(e.roots, index)
+				} else {
+					h := &e.hierarchy[parent]
+					h.children = append(h.children, index)
+				}
 			}
 			if err := flatten(node.Children, index, depth+1); err != nil {
 				return err
+			}
+			if expression.hierarchy {
+				e.hierarchy[index].end = len(e.nodes)
 			}
 		}
 		return nil
@@ -562,15 +571,18 @@ func Resolve(observation Tree, selector any) (Resolution, error) {
 	if err = flatten(observation.Tree, -1, 0); err != nil {
 		return resolution, err
 	}
-	domain := e.allNodes()
-	set, err := e.evaluate(expression, domain, e.complete)
+	e.all = make([]int, len(e.nodes))
+	for i := range e.all {
+		e.all[i] = i
+	}
+	set, err := e.evaluate(expression, e.all, observation.TreeComplete != nil && *observation.TreeComplete)
 	if err != nil {
 		return resolution, err
 	}
 	resolution.Complete = set.outside == selectorFalse
 	for index, node := range e.nodes {
 		if set.values[index] == selectorTrue {
-			resolution.Nodes = append(resolution.Nodes, node)
+			resolution.Nodes = append(resolution.Nodes, *node)
 		}
 		if set.values[index] == selectorUnknown {
 			resolution.Complete = false
