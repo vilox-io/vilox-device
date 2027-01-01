@@ -1,5 +1,7 @@
 package dev.vilox.mobile
 
+internal const val SWIPE_SAMPLES = 10
+
 /** Default-display coordinates retained by an admitted pointer operation. */
 internal data class InputDisplayGeometry(val rotation: Int, val width: Int, val height: Int) {
     fun json() = org.json.JSONObject().put("rotation", rotation).put("width", width).put("height", height)
@@ -99,9 +101,8 @@ internal class TouchGeometry(
     fun pathBlocker(from: Pair<Float, Float>, to: Pair<Float, Float>): NativePreflight.Code? {
         if (!contains(from.first.toDouble(), from.second.toDouble())) return NativePreflight.Code.GESTURE_START_COVERED
         if (!contains(to.first.toDouble(), to.second.toDouble())) return NativePreflight.Code.GESTURE_END_COVERED
-        // Check every planned position, including moves that a slow frame may coalesce.
-        for (index in 1..10) {
-            val fraction = index / 10f
+        for (index in 1..SWIPE_SAMPLES) {
+            val fraction = index.toFloat() / SWIPE_SAMPLES
             val x = from.first + (to.first - from.first) * fraction
             val y = from.second + (to.second - from.second) * fraction
             if (!contains(x.toDouble(), y.toDouble())) return NativePreflight.Code.GESTURE_PATH_COVERED

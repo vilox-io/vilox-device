@@ -86,6 +86,10 @@ blocked path reports `TARGET_COVERED`. A path that remains reachable on a
 changed route reports `TARGET_NOT_STABLE`. Preflight failures use fixed
 `NATIVE_PREFLIGHT_*` codes.
 
+An explicit swipe sends its ten planned movement samples in order. Each
+injection uses the actual event time and the operation's original deadline.
+Check the destination page or state separately to confirm the app handled it.
+
 ### HarmonyOS observation diagnostics
 
 Each native observe request carries a host-generated `X-Vilox-Transfer-Id`. Use

@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "5567220fbea3c04b3ee88641a6d0103018ffc060019956f85d7bbc8093d6a801",
+    "sourceHash": "bcba3a51286f0b2ce96e67b5094c1c0684fba943a415593a12bdfd4387f41c72",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -60,7 +60,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
-        "sha256": "4ad181ec16e9e70025c49913a8d2dee02f57ff308028ddf4bca0dc681d9073bd"
+        "sha256": "54ce01c93849dfff9a32945bcdb3d5cfa20872f1a0aeb223890f78e9625370a2"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeHttp.kt",
@@ -96,7 +96,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/TouchGeometry.kt",
-        "sha256": "5114f0cd38e0c03ca930edc1acdc49e2bcdf192673ee00a79f7b3909bda1a740"
+        "sha256": "82442c80695a6c0f81416a1b0d40035f950bd890b54c4397c543eddf02b00e98"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/ViloxInstrumentation.kt",
