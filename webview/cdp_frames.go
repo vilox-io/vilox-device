@@ -208,13 +208,7 @@ func (p *CDPPage) awaitFrameDocument(ctx context.Context, frameID string, stale 
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
 	p.mu.Lock()
-	var onClose func()
-	defer func() {
-		p.mu.Unlock()
-		if onClose != nil {
-			onClose()
-		}
-	}()
+	defer p.unlock()
 	if p.closed {
 		return errors.New("WEBVIEW_PROTOCOL_CLOSED_BEFORE_SEND")
 	}
@@ -251,15 +245,7 @@ func (p *CDPPage) awaitFrameDocument(ctx context.Context, frameID string, stale 
 			// A read deadline or transport failure leaves no websocket frame
 			// boundary to trust, mirroring the command loop's close semantics.
 			p.closed = true
-			closeErr := p.closeConn()
-			if closeErr == nil {
-				onClose = p.onClose
-				p.onClose = nil
-			}
-			if closeErr != nil {
-				return errors.Join(err, closeErr)
-			}
-			return err
+			return joinCloseError(err, p.closeConn())
 		}
 		var message struct {
 			SessionID string          `json:"sessionId"`

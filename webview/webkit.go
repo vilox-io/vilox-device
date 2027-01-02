@@ -434,15 +434,12 @@ func (w *inspectorWire) close() error {
 }
 
 type WebKitBrowser struct {
-	app      string
-	dial     func(context.Context) (io.ReadWriteCloser, error)
-	verify   func(context.Context) (string, error)
-	wire     *inspectorWire
-	mu       sync.Mutex
-	pages    map[*webKitPage]struct{}
-	closed   bool
-	closeMu  sync.Mutex
-	closeErr error
+	browserState
+	app    string
+	dial   func(context.Context) (io.ReadWriteCloser, error)
+	verify func(context.Context) (string, error)
+	wire   *inspectorWire
+	pages  attachedPages[*webKitPage]
 }
 
 func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context) (io.ReadWriteCloser, error), verify func(context.Context) (string, error)) (*WebKitBrowser, error) {
@@ -612,52 +609,28 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, e
 		b.mu.Unlock()
 		return nil, joinCloseError(errors.New("WEBKIT_BROWSER_CLOSED"), result.Close())
 	}
-	result.onClose = func() { b.mu.Lock(); delete(b.pages, result); b.mu.Unlock() }
+	result.onClose = func() { b.pages.remove(&b.browserState, result, result.wire.closeErr) }
 	b.pages[result] = struct{}{}
 	b.mu.Unlock()
 	return result, nil
 }
 func (b *WebKitBrowser) Close() error {
-	b.closeMu.Lock()
-	defer b.closeMu.Unlock()
-	b.mu.Lock()
-	if b.closed {
-		err := b.closeErr
-		b.mu.Unlock()
-		return err
-	}
-	b.closed = true
-	pages := make([]*webKitPage, 0, len(b.pages))
-	for page := range b.pages {
-		pages = append(pages, page)
-	}
-	b.pages = nil
-	b.mu.Unlock()
-	failures := []error{}
-	for _, page := range pages {
-		if err := page.Close(); err != nil {
+	b.closeOnce.Do(func() {
+		failures := b.pages.drain(&b.browserState)
+		if err := b.wire.close(); err != nil {
 			failures = append(failures, err)
 		}
-	}
-	if err := b.wire.close(); err != nil {
-		failures = append(failures, err)
-	}
-	closeErr := errors.Join(failures...)
-	b.mu.Lock()
-	b.closeErr = closeErr
-	b.mu.Unlock()
-	return closeErr
+		b.closeErr = errors.Join(failures...)
+	})
+	return b.closeErr
 }
 
 type webKitPage struct {
-	mu             sync.Mutex
+	pageState
 	wire           *inspectorWire
 	app            inspectorApp
 	page           inspectorPage
 	sender, target string
-	next           int
-	closed         bool
-	onClose        func()
 	frames         webKitFrames
 }
 
@@ -666,13 +639,7 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 }
 func (p *webKitPage) call(ctx context.Context, target, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
-	var onClose func()
-	defer func() {
-		p.mu.Unlock()
-		if onClose != nil {
-			onClose()
-		}
-	}()
+	defer p.unlock()
 	if p.closed || ctx.Err() != nil {
 		return nil, &DispatchError{Code: "WEBKIT_PAGE_CLOSED_BEFORE_SEND"}
 	}
@@ -691,10 +658,6 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 		sendStage()
 		p.closed = true
 		closeErr := p.wire.close()
-		if closeErr == nil {
-			onClose = p.onClose
-			p.onClose = nil
-		}
 		return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_WRITE_FAILED", Cause: joinCloseError(err, closeErr)}
 	}
 	sendStage()
@@ -710,10 +673,6 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 		if err != nil {
 			p.closed = true
 			closeErr := p.wire.close()
-			if closeErr == nil {
-				onClose = p.onClose
-				p.onClose = nil
-			}
 			slog.WarnContext(ctx, "WebKit command response unavailable", "method", method, "app", p.app.Bundle,
 				"wire", p.wire.identifier, "target", p.target, "cause", err, "underlyingCause", errors.Unwrap(err), "closeError", closeErr, "contextError", deadline.Err(), "sendDurationNs", sendDuration.Nanoseconds(), "queued", len(p.wire.messages), "received", received)
 			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNAVAILABLE", Cause: joinCloseError(err, closeErr)}
@@ -769,17 +728,9 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 }
 func (p *webKitPage) Close() error {
 	p.mu.Lock()
+	defer p.unlock()
 	p.closed = true
-	err := p.wire.close()
-	callback := p.onClose
-	if err == nil {
-		p.onClose = nil
-	}
-	p.mu.Unlock()
-	if callback != nil && err == nil {
-		callback()
-	}
-	return err
+	return p.wire.close()
 }
 
 var _ Browser = (*WebKitBrowser)(nil)
