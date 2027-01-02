@@ -73,6 +73,15 @@ type ProductEntry struct {
 	Directory bool   `json:"directory"`
 }
 
+func unresolvedProductPathComponent(suffix string) bool {
+	for part := range strings.SplitSeq(suffix, "/") {
+		if len(part) > 4 && strings.HasPrefix(part, "__") && strings.HasSuffix(part, "__") {
+			return true
+		}
+	}
+	return false
+}
+
 // Expand only the leading Xcode path component. The resolved filesystem
 // path is literal and may itself contain double underscores.
 func productPath(path, root, host string) (string, error) {
@@ -87,7 +96,7 @@ func productPath(path, root, host string) (string, error) {
 	case "__TESTHOST__":
 		base = host
 	}
-	if !filepath.IsAbs(base) || strings.Contains(suffix, "__") {
+	if !filepath.IsAbs(base) || unresolvedProductPathComponent(suffix) {
 		return "", errors.New("IOS_PRODUCT_PATH_UNRESOLVED")
 	}
 	return filepath.Join(base, suffix), nil
